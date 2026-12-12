@@ -49,8 +49,14 @@ find_package(OpenGL REQUIRED)
 # anything newer has to be loaded at runtime. glad does that; see cpp/opengl.h.
 find_package(glad CONFIG REQUIRED)
 
+# OpenMP for the multithreaded CPU algorithms. MSVC's default /openmp only
+# implements OpenMP 2.0 (parallel for with signed loop indices, single, barrier,
+# critical, atomic; no tasks), so the CPU code sticks to those features.
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+
 add_executable(scansort
                             cpp/scansort.cpp
+                            cpp/cpu/cpu_algorithms.cpp
                             cpp/display.cpp
                             cpp/imgui_manager.cpp
 )
@@ -69,10 +75,11 @@ target_link_libraries(scansort PRIVATE
                                         glfw
                                         glad::glad
                                         OpenGL::GL
+                                        OpenMP::OpenMP_CXX
 )
 
 if(SCANSORT_CUDA)
-  target_sources(scansort PRIVATE cpp/cuda/gpu.cu)
+  target_sources(scansort PRIVATE cpp/cuda/gpu.cu cpp/cuda/scan.cu)
   target_compile_definitions(scansort PRIVATE SCANSORT_CUDA)
 
   if(MSVC)

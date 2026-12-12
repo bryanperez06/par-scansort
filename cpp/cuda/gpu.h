@@ -1,9 +1,10 @@
 #pragma once
 
 /**
- * @file Plain C++ interface to the CUDA code in gpu.cu, so that the rest of
- * the project can call GPU algorithms without including any CUDA headers.
- * Only compiled when SCANSORT_CUDA is defined (the CUDA Toolkit was found).
+ * @file Plain C++ interface to the CUDA code in gpu.cu and scan.cu, so that
+ * the rest of the project can call GPU algorithms without including any CUDA
+ * headers. Only compiled when SCANSORT_CUDA is defined (the CUDA Toolkit was
+ * found).
  */
 
 // C++ standard libraries
@@ -19,8 +20,31 @@
 bool GpuInitialize(std::string &description);
 
 /**
- * GPU baseline: copies the keys to the device, sorts them with thrust::sort
- * (a CUB radix sort for 32-bit keys), and copies them back. The time includes
- * the allocation and both transfers.
+ * How long each phase of the most recent GPU call took, measured on the GPU
+ * with CUDA events. Device allocations are not part of any phase.
  */
-void ThrustSort(std::vector<uint32_t> &keys);
+struct GpuTiming {
+  float upload_ms = 0.0f;   ///< host -> device copy
+  float compute_ms = 0.0f;  ///< kernels only
+  float download_ms = 0.0f; ///< device -> host copy
+  bool valid = false;       ///< false until a GPU algorithm has run
+};
+
+// Timing of the most recent GPU algorithm call
+GpuTiming LastGpuTiming();
+void SetLastGpuTiming(const GpuTiming &timing);
+void ClearGpuTiming();
+
+/**
+ * GPU sorting baseline: CUB's device radix sort (the library Thrust uses for
+ * sorting integers), with its temporary storage allocated before timing.
+ */
+void CubRadixSort(std::vector<uint32_t> &keys);
+
+// Exclusive prefix scans (scan.cu): Hillis-Steele and Blelloch written from
+// scratch, and CUB's device scan as the baseline
+void GpuHillisSteeleScan(const std::vector<uint32_t> &in,
+                         std::vector<uint32_t> &out);
+void GpuBlellochScan(const std::vector<uint32_t> &in,
+                     std::vector<uint32_t> &out);
+void CubScan(const std::vector<uint32_t> &in, std::vector<uint32_t> &out);
