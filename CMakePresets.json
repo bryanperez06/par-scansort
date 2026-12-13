@@ -4,20 +4,22 @@
   "configurePresets": [
     {
       "name": "default",
+      "displayName": "Ninja (Release)",
+      "description": "Used by Visual Studio's built-in CMake support. From a terminal it only builds inside a Developer PowerShell for VS, because Ninja needs the compiler on PATH.",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
       "name": "vs2022",
       "displayName": "Visual Studio 2022 (x64)",
-      "description": "Generate a Visual Studio solution",
+      "description": "Generate a Visual Studio solution. Builds from any terminal.",
       "inherits": "default",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
-      "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_CONFIGURATION_TYPES": "Release"
       }
@@ -25,11 +27,10 @@
     {
       "name": "vs2026",
       "displayName": "Visual Studio 2026 (x64)",
-      "description": "Generate a Visual Studio solution",
+      "description": "Generate a Visual Studio solution. Builds from any terminal.",
       "inherits": "default",
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
-      "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_CONFIGURATION_TYPES": "Release"
       }
@@ -39,7 +40,6 @@
       "displayName": "Windows x64 (mingw-w64 cross-compile)",
       "description": "Optional, Linux host only: build for Windows to catch Windows-only breakage. Requires mingw-w64-gcc. Nothing in the default preset depends on this.",
       "inherits": "default",
-      "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-mingw-static",
         "VCPKG_HOST_TRIPLET": "x64-linux",
@@ -50,6 +50,7 @@
   "buildPresets": [
     { "name": "default", "configurePreset": "default" },
     { "name": "vs2022", "configurePreset": "vs2022", "configuration": "Release" },
+    { "name": "vs2026", "configurePreset": "vs2026", "configuration": "Release" },
     { "name": "mingw", "configurePreset": "mingw" }
   ]
 }
