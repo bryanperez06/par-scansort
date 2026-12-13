@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "../frame.h"
+
 // Serial baselines
 void StdSort(std::vector<uint32_t> &keys);
 void SerialScan(const std::vector<uint32_t> &in, std::vector<uint32_t> &out);
@@ -23,6 +25,10 @@ void SerialScan(const std::vector<uint32_t> &in, std::vector<uint32_t> &out);
  * merges) still use every core.
  */
 void OmpMergeSort(std::vector<uint32_t> &keys);
+
+// Step-through recording of OmpMergeSort: the array after the per-thread run
+// sort and after every merge round
+Frames RecordMergeSort(const std::vector<uint32_t> &input);
 
 /**
  * OpenMP reduce-then-scan: each thread sums its chunk, the per-thread sums are

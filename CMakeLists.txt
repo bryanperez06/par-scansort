@@ -79,7 +79,7 @@ target_link_libraries(scansort PRIVATE
 )
 
 if(SCANSORT_CUDA)
-  target_sources(scansort PRIVATE cpp/cuda/gpu.cu cpp/cuda/scan.cu)
+  target_sources(scansort PRIVATE cpp/cuda/gpu.cu cpp/cuda/scan.cu cpp/cuda/bitonic.cu)
   target_compile_definitions(scansort PRIVATE SCANSORT_CUDA)
 
   if(MSVC)

@@ -18,6 +18,11 @@
 
 #include "gpu.h"
 
+// C++ standard libraries
+#include <stdexcept>
+#include <string>
+#include <utility>
+
 // CUDA
 #include <cub/device/device_scan.cuh>
 #include <cuda_runtime.h>
@@ -246,6 +251,145 @@ void GpuHillisSteeleScan(const std::vector<uint32_t> &in,
 void GpuBlellochScan(const std::vector<uint32_t> &in,
                      std::vector<uint32_t> &out) {
   GpuScan(in, out, Variant::Blelloch);
+}
+
+// ---------------------------------------------------------------------------
+// Step-through recordings
+//
+// These run the same algorithms over the whole (small) array in global memory,
+// one kernel launch per step, so the array can be downloaded after each step.
+// They are for visualization, not speed.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr int kStepThreads = 256;
+
+unsigned StepBlocks(size_t count) {
+  return static_cast<unsigned>((count + kStepThreads - 1) / kStepThreads);
+}
+
+// One Hillis-Steele step: every element adds the element `offset` back
+__global__ void HillisSteeleStep(const uint32_t *in, uint32_t *out, size_t n,
+                                 size_t offset) {
+  const size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
+  if (i < n)
+    out[i] = in[i] + (i >= offset ? in[i - offset] : 0);
+}
+
+// Inclusive -> exclusive: shift right by one and insert 0
+__global__ void ShiftRight(const uint32_t *in, uint32_t *out, size_t n) {
+  const size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
+  if (i < n)
+    out[i] = i > 0 ? in[i - 1] : 0;
+}
+
+// One up-sweep level: the right end of every span of `stride` elements adds
+// the right end of its left half
+__global__ void UpSweepStep(uint32_t *data, size_t n, size_t stride) {
+  const size_t t = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
+  const size_t right = (t + 1) * stride - 1;
+  if (right < n)
+    data[right] += data[right - stride / 2];
+}
+
+// One down-sweep level: the left half's end gets the span's value, and the
+// span's end gets the sum of both
+__global__ void DownSweepStep(uint32_t *data, size_t n, size_t stride) {
+  const size_t t = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
+  const size_t right = (t + 1) * stride - 1;
+  if (right < n) {
+    const size_t left = right - stride / 2;
+    const uint32_t value = data[left];
+    data[left] = data[right];
+    data[right] += value;
+  }
+}
+
+std::vector<uint32_t> Download(const uint32_t *d_data, size_t n) {
+  std::vector<uint32_t> values(n);
+  Check(cudaMemcpy(values.data(), d_data, n * sizeof(uint32_t),
+                   cudaMemcpyDeviceToHost),
+        "copy step to host");
+  return values;
+}
+
+void RequirePowerOfTwo(size_t n) {
+  if (n == 0 || (n & (n - 1)) != 0)
+    throw std::invalid_argument("scan recording needs a power-of-two size");
+}
+
+} // namespace
+
+Frames RecordHillisSteeleScan(const std::vector<uint32_t> &input) {
+  const size_t n = input.size();
+  RequirePowerOfTwo(n);
+
+  Frames frames;
+  frames.push_back({input, "input"});
+
+  DeviceBuffer<uint32_t> d_a(n), d_b(n);
+  Check(cudaMemcpy(d_a.get(), input.data(), n * sizeof(uint32_t),
+                   cudaMemcpyHostToDevice),
+        "copy to device");
+
+  uint32_t *src = d_a.get();
+  uint32_t *dst = d_b.get();
+  for (size_t offset = 1; offset < n; offset <<= 1) {
+    HillisSteeleStep<<<StepBlocks(n), kStepThreads>>>(src, dst, n, offset);
+    Check(cudaGetLastError(), "Hillis-Steele step launch");
+    std::swap(src, dst);
+    frames.push_back({Download(src, n),
+                      "every key adds the key " + std::to_string(offset) +
+                          " back: each holds the sum of the last " +
+                          std::to_string(2 * offset) + " inputs"});
+  }
+
+  ShiftRight<<<StepBlocks(n), kStepThreads>>>(src, dst, n);
+  Check(cudaGetLastError(), "shift launch");
+  frames.push_back({Download(dst, n),
+                    "inclusive scan done; shift right by one for the "
+                    "exclusive scan"});
+  return frames;
+}
+
+Frames RecordBlellochScan(const std::vector<uint32_t> &input) {
+  const size_t n = input.size();
+  RequirePowerOfTwo(n);
+
+  Frames frames;
+  frames.push_back({input, "input"});
+
+  DeviceBuffer<uint32_t> d_data(n);
+  Check(cudaMemcpy(d_data.get(), input.data(), n * sizeof(uint32_t),
+                   cudaMemcpyHostToDevice),
+        "copy to device");
+
+  // up-sweep: build sums of spans of 2, 4, ..., n in place
+  for (size_t stride = 2; stride <= n; stride <<= 1) {
+    UpSweepStep<<<StepBlocks(n / stride), kStepThreads>>>(d_data.get(), n,
+                                                           stride);
+    Check(cudaGetLastError(), "up-sweep launch");
+    frames.push_back({Download(d_data.get(), n),
+                      "up-sweep: the end of every span of " +
+                          std::to_string(stride) + " holds the span's sum"});
+  }
+
+  // the root (last element) holds the total; an exclusive scan starts at 0
+  Check(cudaMemset(d_data.get() + (n - 1), 0, sizeof(uint32_t)), "clear root");
+  frames.push_back(
+      {Download(d_data.get(), n), "clear the root (it held the total)"});
+
+  // down-sweep: push the partial sums back down the tree
+  for (size_t stride = n; stride >= 2; stride >>= 1) {
+    DownSweepStep<<<StepBlocks(n / stride), kStepThreads>>>(d_data.get(), n,
+                                                             stride);
+    Check(cudaGetLastError(), "down-sweep launch");
+    frames.push_back({Download(d_data.get(), n),
+                      "down-sweep: spans of " + std::to_string(stride) +
+                          " pass sums to their halves"});
+  }
+  return frames;
 }
 
 void CubScan(const std::vector<uint32_t> &in, std::vector<uint32_t> &out) {

@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "../frame.h"
+
 /**
  * Selects the first CUDA device and creates its context, so the first timed
  * GPU run doesn't pay the (large) one-time startup cost. Returns false if no
@@ -40,6 +42,16 @@ void ClearGpuTiming();
  * sorting integers), with its temporary storage allocated before timing.
  */
 void CubRadixSort(std::vector<uint32_t> &keys);
+
+// Bitonic sorting network, one kernel launch per step (bitonic.cu). Any size;
+// pads to a power of two internally.
+void BitonicSort(std::vector<uint32_t> &keys);
+
+// Step-through recordings for the player: each runs the algorithm on the GPU
+// and downloads the array after every step. Power-of-two sizes only.
+Frames RecordBitonicSort(const std::vector<uint32_t> &input);
+Frames RecordHillisSteeleScan(const std::vector<uint32_t> &input);
+Frames RecordBlellochScan(const std::vector<uint32_t> &input);
 
 // Exclusive prefix scans (scan.cu): Hillis-Steele and Blelloch written from
 // scratch, and CUB's device scan as the baseline

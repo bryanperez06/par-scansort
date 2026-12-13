@@ -5,6 +5,7 @@
 // Project includes
 #include "control_window.h"
 #include "imgui_manager.h"
+#include "playback_window.h"
 #include "scansort.h"
 #include "viewport_window.h"
 
@@ -26,6 +27,9 @@ int main(int argc, char **argv) {
 
   // Add the ControlWindow, which selects and runs the sorting algorithms
   manager.AddWindow(std::make_unique<ControlWindow>());
+
+  // Add the step-through player, which animates an algorithm step by step
+  manager.AddWindow(std::make_unique<PlaybackWindow>());
 
   // Generate the initial array
   InitializeApp();

@@ -3,6 +3,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <numeric>
+#include <string>
 #include <utility>
 
 // OpenMP
@@ -73,24 +74,27 @@ void ParallelMerge(const uint32_t *a, size_t na, const uint32_t *b, size_t nb,
   }
 }
 
-} // namespace
-
-void OmpMergeSort(std::vector<uint32_t> &keys) {
+/**
+ * The merge sort itself: sorts `runs` contiguous runs in parallel, then merges
+ * them pairwise using `threads` threads per merge. If frames is not null, a
+ * copy of the array is saved after the run sort and after every merge round.
+ */
+void MergeSort(std::vector<uint32_t> &keys, int runs, int threads,
+               Frames *frames) {
   const size_t n = keys.size();
-  const int threads = omp_get_max_threads();
-  if (n < kParallelMergeMin || threads < 2) {
-    std::sort(keys.begin(), keys.end());
-    return;
-  }
 
-  // 1) split the array into one run per thread and sort each run
-  std::vector<size_t> bounds(threads + 1);
-  for (int t = 0; t <= threads; t++)
-    bounds[t] = n * t / threads;
+  // 1) split the array into runs and sort each one
+  std::vector<size_t> bounds(runs + 1);
+  for (int r = 0; r <= runs; r++)
+    bounds[r] = n * r / runs;
 
 #pragma omp parallel for num_threads(threads)
-  for (int t = 0; t < threads; t++)
-    std::sort(keys.begin() + bounds[t], keys.begin() + bounds[t + 1]);
+  for (int r = 0; r < runs; r++)
+    std::sort(keys.begin() + bounds[r], keys.begin() + bounds[r + 1]);
+
+  if (frames != nullptr)
+    frames->push_back({keys, "each thread sorts one of " +
+                                 std::to_string(runs) + " runs"});
 
   // 2) merge pairs of runs until one run is left, ping-ponging between the
   //    array and a buffer
@@ -99,23 +103,54 @@ void OmpMergeSort(std::vector<uint32_t> &keys) {
   uint32_t *dst = buffer.data();
 
   while (bounds.size() > 2) {
-    const size_t runs = bounds.size() - 1;
+    const size_t count = bounds.size() - 1;
     std::vector<size_t> next = {0};
 
-    for (size_t r = 0; r < runs; r += 2) {
+    for (size_t r = 0; r < count; r += 2) {
       const size_t a0 = bounds[r];
       const size_t a1 = bounds[r + 1];
-      const size_t b1 = (r + 1 < runs) ? bounds[r + 2] : a1; // odd run out
+      const size_t b1 = (r + 1 < count) ? bounds[r + 2] : a1; // odd run out
       ParallelMerge(src + a0, a1 - a0, src + a1, b1 - a1, dst + a0, threads);
       next.push_back(b1);
     }
 
     bounds = std::move(next);
     std::swap(src, dst);
+
+    if (frames != nullptr) {
+      const size_t left = bounds.size() - 1;
+      frames->push_back(
+          {std::vector<uint32_t>(src, src + n),
+           "merge pairs of runs: " + std::to_string(left) +
+               (left == 1 ? " run left (sorted)" : " runs left")});
+    }
   }
 
   if (src != keys.data())
     std::copy(src, src + n, keys.data());
+}
+
+} // namespace
+
+void OmpMergeSort(std::vector<uint32_t> &keys) {
+  const int threads = omp_get_max_threads();
+  if (keys.size() < kParallelMergeMin || threads < 2) {
+    std::sort(keys.begin(), keys.end());
+    return;
+  }
+  MergeSort(keys, threads, threads, nullptr);
+}
+
+Frames RecordMergeSort(const std::vector<uint32_t> &input) {
+  // one run per thread, as in the timed version (but at least 2, so there is
+  // something to merge)
+  const int threads = std::max(omp_get_max_threads(), 2);
+
+  Frames frames;
+  frames.push_back({input, "input"});
+  std::vector<uint32_t> keys = input;
+  MergeSort(keys, threads, threads, &frames);
+  return frames;
 }
 
 // ---------------------------------------------------------------------------

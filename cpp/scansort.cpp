@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <exception>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -36,9 +38,10 @@ std::vector<ScanAlgorithm> scan_algorithms;
  * found. The first entry of each list is the serial reference.
  */
 void RegisterAlgorithms([[maybe_unused]] bool gpu_available) {
+  // {name, function, step-through recorder (optional)}
   sort_algorithms = {
       {"std::sort (CPU, serial)", StdSort},
-      {"merge sort (CPU, OpenMP)", OmpMergeSort},
+      {"merge sort (CPU, OpenMP)", OmpMergeSort, RecordMergeSort},
   };
   scan_algorithms = {
       {"std::exclusive_scan (CPU, serial)", SerialScan},
@@ -47,10 +50,14 @@ void RegisterAlgorithms([[maybe_unused]] bool gpu_available) {
 
 #ifdef SCANSORT_CUDA
   if (gpu_available) {
+    sort_algorithms.push_back(
+        {"bitonic sort (GPU)", BitonicSort, RecordBitonicSort});
     sort_algorithms.push_back({"CUB radix sort (GPU)", CubRadixSort});
 
-    scan_algorithms.push_back({"Hillis-Steele (GPU)", GpuHillisSteeleScan});
-    scan_algorithms.push_back({"Blelloch (GPU)", GpuBlellochScan});
+    scan_algorithms.push_back({"Hillis-Steele (GPU)", GpuHillisSteeleScan,
+                               RecordHillisSteeleScan});
+    scan_algorithms.push_back(
+        {"Blelloch (GPU)", GpuBlellochScan, RecordBlellochScan});
     scan_algorithms.push_back({"CUB ExclusiveSum (GPU)", CubScan});
   }
 #endif
@@ -83,10 +90,12 @@ void GenerateKeys() {
   state.result.clear();
   state.show_result = false;
   state.correct = false;
+  ExitPlayback();
   state.dirty = true;
 }
 
 void Run() {
+  ExitPlayback();
   state.error.clear();
   state.last_name = SelectedAlgorithmName();
 #ifdef SCANSORT_CUDA
@@ -142,6 +151,93 @@ void Run() {
 }
 
 // ---------------------------------------------------------------------------
+// Step-through playback
+// ---------------------------------------------------------------------------
+
+namespace {
+
+double Now() {
+  using namespace std::chrono;
+  return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+RecordFn SelectedRecorder() {
+  return state.operation == Operation::Sort
+             ? sort_algorithms[state.sort_algorithm].record
+             : scan_algorithms[state.scan_algorithm].record;
+}
+
+} // namespace
+
+bool CanRecord() { return SelectedRecorder() != nullptr; }
+
+void Record() {
+  Playback &pb = state.playback;
+  const RecordFn record = SelectedRecorder();
+  if (record == nullptr)
+    return;
+
+  state.error.clear();
+  if (state.keys.size() > (size_t(1) << kMaxRecordExp)) {
+    state.error = "recording needs log2(N) <= " + std::to_string(kMaxRecordExp);
+    return;
+  }
+
+  Frames frames;
+  try {
+    frames = record(state.keys);
+  } catch (const std::exception &e) {
+    state.error = e.what();
+    return;
+  }
+  if (frames.empty())
+    return;
+
+  // check the last frame against the reference result
+  std::vector<uint32_t> reference;
+  if (state.operation == Operation::Sort) {
+    reference = state.keys;
+    std::sort(reference.begin(), reference.end());
+  } else {
+    SerialScan(state.keys, reference);
+  }
+  pb.correct = (frames.back().values == reference);
+
+  // one fixed vertical scale for the whole recording, so bars visibly grow
+  // during a scan instead of each frame being rescaled
+  pb.max_value = 0;
+  for (const Frame &f : frames)
+    for (uint32_t v : f.values)
+      pb.max_value = std::max(pb.max_value, v);
+
+  pb.frames = std::move(frames);
+  pb.algorithm = SelectedAlgorithmName();
+  pb.active = true;
+  pb.playing = true;
+  pb.current = 0;
+  pb.last_step_time = Now();
+  state.dirty = true;
+}
+
+void ExitPlayback() {
+  Playback &pb = state.playback;
+  if (pb.active)
+    state.dirty = true;
+  pb.active = false;
+  pb.playing = false;
+  pb.frames.clear();
+}
+
+void SetFrame(size_t index) {
+  Playback &pb = state.playback;
+  if (pb.frames.empty())
+    return;
+  pb.current = std::min(index, pb.frames.size() - 1);
+  pb.last_step_time = Now();
+  state.dirty = true;
+}
+
+// ---------------------------------------------------------------------------
 // Visualization
 // ---------------------------------------------------------------------------
 
@@ -159,27 +255,36 @@ void Colormap(float v, unsigned char rgb[3]) {
 
 /**
  * Draws an array as a bar chart: one column per evenly spaced sample of the
- * array, with bar height and color given by the value relative to the
- * array's largest value.
+ * array, with bar height and color given by the value relative to max_value.
+ * When there are fewer keys than pixel columns, each key gets a wide bar with
+ * a one-pixel gap. If previous is given, keys whose value differs from it are
+ * drawn in white, to show what the last step changed.
  */
-void DrawArray(const std::vector<uint32_t> &values) {
+void DrawArray(const std::vector<uint32_t> &values, uint32_t max_value,
+               const std::vector<uint32_t> *previous = nullptr) {
   const size_t s = size_t(1) << s_exp;
   image_buffer.assign(s * s * 3, 20); // dark gray background
 
   const size_t n = values.size();
-  if (n == 0)
-    return;
-  const uint32_t max_value = *std::max_element(values.begin(), values.end());
-  if (max_value == 0)
+  if (n == 0 || max_value == 0)
     return;
 
+  const size_t bar_width = n < s ? s / n : 1;
+
   for (size_t xi = 0; xi < s; xi++) {
-    const uint32_t value = values[xi * n / s];
+    if (bar_width >= 3 && xi % bar_width == bar_width - 1)
+      continue; // gap between wide bars
+
+    const size_t index = xi * n / s;
+    const uint32_t value = values[index];
     const float v = static_cast<float>(static_cast<double>(value) / max_value);
     const size_t height = static_cast<size_t>(v * (s - 1)) + 1;
 
     unsigned char rgb[3];
-    Colormap(v, rgb);
+    if (previous != nullptr && (*previous)[index] != value)
+      rgb[0] = rgb[1] = rgb[2] = 255; // changed in the last step
+    else
+      Colormap(v, rgb);
 
     // row 0 is the top of the image, so bars grow up from the last row
     for (size_t yi = s - height; yi < s; yi++) {
@@ -209,10 +314,40 @@ void InitializeApp() {
 }
 
 void UpdateApp() {
-  if (state.dirty) {
-    DrawArray(state.show_result ? state.result : state.keys);
-    state.dirty = false;
+  Playback &pb = state.playback;
+
+  // advance the player at the chosen speed
+  if (pb.active && pb.playing && !pb.frames.empty()) {
+    const double now = Now();
+    if (now - pb.last_step_time >= 1.0 / pb.steps_per_second) {
+      pb.last_step_time = now;
+      if (pb.current + 1 < pb.frames.size())
+        pb.current++;
+      else if (pb.loop)
+        pb.current = 0;
+      else
+        pb.playing = false;
+      state.dirty = true;
+    }
   }
+
+  if (!state.dirty)
+    return;
+
+  if (pb.active && !pb.frames.empty()) {
+    const Frame &frame = pb.frames[pb.current];
+    const std::vector<uint32_t> *previous =
+        (pb.highlight && pb.current > 0) ? &pb.frames[pb.current - 1].values
+                                         : nullptr;
+    DrawArray(frame.values, pb.max_value, previous);
+  } else {
+    const std::vector<uint32_t> &values =
+        state.show_result ? state.result : state.keys;
+    const uint32_t max_value =
+        values.empty() ? 0 : *std::max_element(values.begin(), values.end());
+    DrawArray(values, max_value);
+  }
+  state.dirty = false;
 }
 
 namespace {
@@ -263,6 +398,42 @@ int RunSelfTest() {
         failures++;
       }
     }
+  }
+
+  // step-through recorders: the last frame must be the correct result, on
+  // the power-of-two sizes the player allows
+  for (size_t n_exp : {size_t(1), size_t(5), kMaxRecordExp}) {
+    const size_t n = size_t(1) << n_exp;
+    std::vector<uint32_t> sort_keys(n), scan_keys(n);
+    std::uniform_int_distribution<uint32_t> full, small(0, 255);
+    for (size_t i = 0; i < n; i++) {
+      sort_keys[i] = full(rng);
+      scan_keys[i] = small(rng);
+    }
+
+    std::vector<uint32_t> sorted_ref = sort_keys, scan_ref;
+    std::sort(sorted_ref.begin(), sorted_ref.end());
+    SerialScan(scan_keys, scan_ref);
+
+    auto check = [&](const char *name, RecordFn record,
+                     const std::vector<uint32_t> &input,
+                     const std::vector<uint32_t> &expected) {
+      if (record == nullptr)
+        return;
+      try {
+        const Frames frames = record(input);
+        if (!frames.empty() && frames.back().values == expected)
+          return;
+      } catch (const std::exception &e) {
+        std::printf("  %s recording, N=%zu: error: %s\n", name, n, e.what());
+      }
+      std::printf("  FAILED: %s recording, N=%zu\n", name, n);
+      failures++;
+    };
+    for (const SortAlgorithm &a : sort_algorithms)
+      check(a.name, a.record, sort_keys, sorted_ref);
+    for (const ScanAlgorithm &a : scan_algorithms)
+      check(a.name, a.record, scan_keys, scan_ref);
   }
   return failures;
 }
