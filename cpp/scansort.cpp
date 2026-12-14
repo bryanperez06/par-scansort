@@ -56,9 +56,6 @@ void RegisterAlgorithms([[maybe_unused]] bool gpu_available) {
 
     scan_algorithms.push_back({"Hillis-Steele (GPU)", GpuHillisSteeleScan,
                                RecordHillisSteeleScan});
-    scan_algorithms.push_back(
-        {"Blelloch (GPU)", GpuBlellochScan, RecordBlellochScan});
-    scan_algorithms.push_back({"CUB ExclusiveSum (GPU)", CubScan});
   }
 #endif
 }

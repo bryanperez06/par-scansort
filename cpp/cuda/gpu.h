@@ -51,12 +51,7 @@ void BitonicSort(std::vector<uint32_t> &keys);
 // and downloads the array after every step. Power-of-two sizes only.
 Frames RecordBitonicSort(const std::vector<uint32_t> &input);
 Frames RecordHillisSteeleScan(const std::vector<uint32_t> &input);
-Frames RecordBlellochScan(const std::vector<uint32_t> &input);
 
-// Exclusive prefix scans (scan.cu): Hillis-Steele and Blelloch written from
-// scratch, and CUB's device scan as the baseline
+// Exclusive prefix scan (scan.cu): Hillis-Steele, written from scratch
 void GpuHillisSteeleScan(const std::vector<uint32_t> &in,
                          std::vector<uint32_t> &out);
-void GpuBlellochScan(const std::vector<uint32_t> &in,
-                     std::vector<uint32_t> &out);
-void CubScan(const std::vector<uint32_t> &in, std::vector<uint32_t> &out);

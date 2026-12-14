@@ -38,8 +38,8 @@ public:
 
     if (!pb.active || pb.frames.empty()) {
       ImGui::TextWrapped(
-          "Recordable: merge sort (OpenMP), bitonic sort, Hillis-Steele and "
-          "Blelloch scans. Tip: log2(N) between 5 and 9 is easiest to follow.");
+          "Recordable: merge sort (OpenMP), bitonic sort and Hillis-Steele "
+          "scan. Tip: log2(N) between 5 and 9 is easiest to follow.");
       ImGui::End();
       return;
     }

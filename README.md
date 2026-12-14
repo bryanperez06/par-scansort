@@ -42,8 +42,8 @@ only builds inside a *Developer PowerShell for VS*.
 - `cpp/scansort.h`, `cpp/scansort.cpp`: app state, the algorithm lists,
   correctness checks, drawing, and the benchmark.
 - `cpp/cpu/`: serial baselines and the OpenMP merge sort and scan.
-- `cpp/cuda/`: GPU code: Hillis-Steele and Blelloch scans (`scan.cu`),
-  bitonic sort (`bitonic.cu`), CUB baselines and device setup (`gpu.cu`).
+- `cpp/cuda/`: GPU code: Hillis-Steele scan (`scan.cu`), bitonic sort
+  (`bitonic.cu`), CUB radix sort baseline and device setup (`gpu.cu`).
 
 ## Adding an algorithm
 Write a sort `void MySort(std::vector<uint32_t>& keys)` or a scan
